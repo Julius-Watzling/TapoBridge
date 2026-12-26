@@ -1,4 +1,4 @@
-﻿//imports
+//imports
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
@@ -30,7 +30,7 @@ Thread.Sleep(500);
 Console.WriteLine("            |_|                             |___/      ");
 Thread.Sleep(500);
 
-Console.WriteLine("TapoBridge v 0.0.1");
+Console.WriteLine($"TapoBridge v {typeof(CameraDevice).Assembly.GetName().Version?.ToString(3)}");
 
 Thread.Sleep(3000);
 
@@ -226,7 +226,7 @@ static async Task StartCameraSetup()
     Console.WriteLine();
     Console.WriteLine("Connecting to camera...");
 
-    await ConnectToCamera(selectedCamera, username, password);
+    ConnectToCamera(selectedCamera, username, password);
 }
 
 
@@ -285,7 +285,7 @@ static async Task<List<CameraDevice>> ScanForCameras()
 
 
 
-static async Task ConnectToCamera(
+static void ConnectToCamera(
     CameraDevice camera,
     string username,
     string password)
@@ -294,10 +294,11 @@ static async Task ConnectToCamera(
 
     try
     {
-        using var capture = new VideoCapture(
-            rtspUrl,
-            VideoCaptureAPIs.FFMPEG
-        );
+        // OpenCV FFmpeg capture properties 53 and 54 are open/read timeouts in milliseconds.
+        const int openTimeoutMsec = 53;
+        const int readTimeoutMsec = 54;
+        using var capture = new VideoCapture(rtspUrl, VideoCaptureAPIs.FFMPEG,
+            [openTimeoutMsec, 10000, readTimeoutMsec, 5000]);
 
         if (!capture.IsOpened())
         {
@@ -306,41 +307,17 @@ static async Task ConnectToCamera(
         }
 
         Console.WriteLine("Camera connected successfully.");
-        Console.WriteLine("Press ESC to disconnect.");
+        Console.WriteLine("Press ESC or close the preview window to disconnect.");
 
-        using var frame = new Mat();
-
-        while (true)
-        {
-            if (!capture.Read(frame) || frame.Empty())
-            {
-                Console.WriteLine("Lost connection to camera.");
-                break;
-            }
-
-            Cv2.ImShow("TapoBridge Camera Preview", frame);
-
-            if (Cv2.WaitKey(1) == 27)
-            {
-                break;
-            }
-        }
-
-        Cv2.DestroyAllWindows();
+        if (TapoBridge.CameraPreview.Show(capture))
+            Console.WriteLine("Lost connection to camera.");
     }
     catch (Exception ex)
     {
         Console.WriteLine("Connection failed.");
-        Console.WriteLine(ex.Message);
+        Console.WriteLine(ex.Message.Replace(rtspUrl, "[redacted]"));
     }
-
-    await Task.CompletedTask;
 }
-
-
-
-
-
 
 static string ReadPassword()
 {
