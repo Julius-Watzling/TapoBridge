@@ -1,155 +1,222 @@
-//imports
+#region imports
+
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using OnvifDiscovery;
 using OpenCvSharp;
+using SharpOnvifClient.DeviceMgmt;
 
-//start screen
+#endregion
 
-
-
+#region Main Menu
 Console.Clear();
 
 
-
 Console.WriteLine(@"  _______                ____       _     _            ");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine(@" |__   __|              |  _ \     (_)   | |           ");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine(@"    | | __ _ _ __   ___ | |_) |_ __ _  __| | __ _  ___ ");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine(@"    | |/ _` | '_ \ / _ \|  _ <| '__| |/ _` |/ _` |/ _ \");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine(@"    | | (_| | |_) | (_) | |_) | |  | | (_| | (_| |  __/");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine(@"    |_|\__,_| .__/ \___/|____/|_|  |_|\__,_|\__, |\___|");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine("            | |                              __/ |     ");
-Thread.Sleep(500);
+Thread.Sleep(10);
 Console.WriteLine("            |_|                             |___/      ");
-Thread.Sleep(500);
+Thread.Sleep(300);
 
 Console.WriteLine($"TapoBridge v {typeof(CameraDevice).Assembly.GetName().Version?.ToString(3)}");
 
-Thread.Sleep(3000);
-
-Console.WriteLine();
-
-Console.WriteLine("Welcome to TapoBridge");
-Console.WriteLine();
-
-Console.WriteLine("Select an option:");
-Console.WriteLine();
-Console.WriteLine("[1] Start");
-Console.WriteLine("[2] Onboarding");
-Console.WriteLine("[3] Exit");
-
-Console.WriteLine("");
-Console.WriteLine("Use Onboarding if this is your first time using TapoBridge");
-Console.WriteLine();
-
-//input
-
-Console.Write("> ");
-string choice = Console.ReadLine() ?? "";
+Thread.Sleep(1500);
 
 
+await ShowMainMenu();
 
-//switch
+#endregion
 
-switch (choice)
+#region Menu Navigation
+
+static async Task ShowMainMenu()
 {
-    case "1":
+    while (true)
+    {
         Console.Clear();
-        await StartTapoBridge();
-        break;
-    case "2":
-        Console.Clear();
-        await StartOnboarding();
-        break;
-    case "3":
-        Console.WriteLine("Goodbye!");
-        break;
-    default:
-        Console.WriteLine("Invalid option selected");
-        break;
-}
-
-//core
-
-static async Task StartTapoBridge()
-
-{
-        Console.WriteLine("Starting TapoBridge...");
+        Console.WriteLine();
+        Console.WriteLine("Welcome to TapoBridge!");
+        Console.WriteLine();
+        Console.WriteLine("Select an Option:");
+        Console.WriteLine();
+        Console.WriteLine("[1] Start");
+        Console.WriteLine("[2] Onboarding");
+        Console.WriteLine("[3] Exit");
+        Console.WriteLine();
+        Console.WriteLine("If this is your first time using TapoBridge, onboarding is preferred.");
         Console.WriteLine();
 
-        await StartCameraSetup();
-
-
-}
-
-static async Task StartOnboarding()
-{
-        Console.WriteLine("TapoBridge Onboarding");
-        Console.WriteLine("=====================");
-        Console.WriteLine();
-        Console.WriteLine("Let's set up your camera.");
-        Console.WriteLine();
-        Console.WriteLine("How would you like to find your camera?");
-        Console.WriteLine();
-        Console.WriteLine("[1] Automatically scan my network");
-        Console.WriteLine("[2] Enter camera IP address manually");
-        Console.WriteLine();
         Console.Write("> ");
         string choice = Console.ReadLine() ?? "";
+
         switch (choice)
         {
             case "1":
                 Console.Clear();
-                Console.WriteLine("Scanning your network...");
-                Console.WriteLine();
-
-                await StartCameraSetup();
+                await StartTapoBridge();
                 break;
 
             case "2":
                 Console.Clear();
-                Console.WriteLine("Enter your camera IP address:");
-                Console.WriteLine();
-
-                Console.Write("> ");
-
-                string cameraIP = Console.ReadLine() ?? "";
-
-                if (IPAddress.TryParse(cameraIP, out _))
-                {
-                    Console.WriteLine();
-                    Console.WriteLine($"Camera IP: {cameraIP}");
-                    Console.WriteLine("IP address accepted.");
-                }
-                else
-                {
-                    Console.WriteLine();
-                    Console.WriteLine("Invalid IP address.");
-                }
-
+                await StartOnboarding();
                 break;
+
+            case "3":
+                Console.WriteLine("Goodbye!");
+                return;
 
             default:
-                Console.WriteLine();
-                Console.WriteLine("Invalid option.");
+                Console.WriteLine("Invalid choice. Please select a valid option.");
                 break;
         }
+    }
+}
 
+#endregion
+
+#region Application Startup
+
+static async Task StartTapoBridge()
+{
+    Console.WriteLine("Starting TapoBridge...");
+    Console.WriteLine();
+
+    List<CameraConfiguration> cameras = LoadCameraConfigurations();
+
+    if (cameras.Count == 0)
+    {
+        Console.WriteLine("No cameras found.");
         Console.WriteLine();
-        Console.WriteLine("Press any key to return...");
-        Console.ReadKey(true);
+        await StartCameraSetup();
+        return;
+    }
+    Console.WriteLine("Saved Cameras:");
+    Console.WriteLine();
+
+    for (int i = 0; i < cameras.Count; i++)
+    {
+        Console.WriteLine($"[{i + 1}] {cameras[i].Model} - {cameras[i].Address}");
     }
 
+    Console.WriteLine();
+    Console.WriteLine("[N] Add a new Camera");
+    Console.WriteLine();
+    Console.Write("> ");
+
+
+    string choice = Console.ReadLine() ?? "";
+
+    if (choice.Equals("N", StringComparison.OrdinalIgnoreCase))
+    {
+        await StartCameraSetup();
+        return;
+    }
+
+    if (!int.TryParse(choice, out int cameraNumber) ||
+        cameraNumber < 1 ||
+        cameraNumber > cameras.Count)
+
+    {
+        Console.WriteLine("Invalid choice. Please select a valid camera number.");
+        return;
+    }
+
+    CameraConfiguration selectedCamera = cameras[cameraNumber - 1];
+
+    try
+
+
+    {
+        string password = DecryptPassword(selectedCamera.EncryptedPassword);
+
+        CameraDevice camera = new CameraDevice(
+            selectedCamera.Manufacturer,
+            selectedCamera.Model,
+            selectedCamera.Address
+        );
+
+        await ConnectToCamera(camera, selectedCamera.Username, password);
+    }
+
+    catch (Exception ex)
+    {
+        Console.WriteLine("Could not load saved camera credentials.");
+        Console.WriteLine(ex.Message);
+    }
+
+}
+
+#endregion
+
+#region Onboarding
+
+static async Task StartOnboarding()
+
+{
+    Console.WriteLine("TapoBridge Onboarding");
+    Console.WriteLine("=====================");
+    Console.WriteLine();
+    Console.WriteLine("Lets set up your camera.");
+    Console.WriteLine();
+    Console.WriteLine("How would you like to find your camera?");
+    Console.WriteLine();
+    Console.WriteLine("[1] Automatically scan my network for camera");
+    Console.WriteLine("[2] Enter camera IP adress manuelly");
+    Console.WriteLine();
+
+    Console.Write("> ");
+    string choice = Console.ReadLine() ?? "";
+
+    switch (choice)
+    {
+        case "1":
+            Console.Clear();
+            await StartCameraSetup();
+            break;
+
+        case "2":
+            Console.Clear();
+            Console.WriteLine("Enter your camera IP address:");
+            Console.Write("> ");
+            string cameraIP = Console.ReadLine() ?? "";
+            if (IPAddress.TryParse(cameraIP, out _))
+            {
+                CameraDevice camera = new CameraDevice("Unknown", "Unknown", cameraIP);
+                await ConfigureCamera(camera);
+            }
+            else
+            {
+                Console.WriteLine("Invalid IP address.");
+            }
+
+            break;
 
 
 
+        default:
+            Console.WriteLine("Invalid choice. Please select a valid option.");
+            break;
+
+    }
+}
+
+#endregion
+
+#region Camera Management
 
 static async Task StartCameraSetup()
 {
@@ -157,11 +224,10 @@ static async Task StartCameraSetup()
 
     if (cameras.Count == 0)
     {
-        Console.WriteLine("No cameras found.");
+        Console.WriteLine("No cameras found on the network.");
         Console.ReadKey(true);
         return;
     }
-
     Console.WriteLine();
     Console.WriteLine("Select your camera:");
     Console.WriteLine();
@@ -170,7 +236,6 @@ static async Task StartCameraSetup()
     {
         Console.WriteLine($"[{i + 1}] {cameras[i].Model} - {cameras[i].Address}");
     }
-
     Console.WriteLine();
     Console.Write("> ");
 
@@ -185,15 +250,17 @@ static async Task StartCameraSetup()
         return;
     }
 
-    CameraDevice selectedCamera = cameras[cameraNumber - 1];
-
     Console.Clear();
 
+    await ConfigureCamera(cameras[cameraNumber - 1]);
+
+}
+
+static async Task ConfigureCamera(CameraDevice camera)
+{
     Console.WriteLine("Selected camera:");
-    Console.WriteLine($"{selectedCamera.Model} - {selectedCamera.Address}");
+    Console.WriteLine($"{camera.Model} - {camera.Address}");
     Console.WriteLine();
-
-
 
     Console.WriteLine("Camera Account credentials");
     Console.WriteLine("---------------------------");
@@ -206,15 +273,8 @@ static async Task StartCameraSetup()
     Console.WriteLine("4. Go to Advanced Settings.");
     Console.WriteLine("5. Open Camera Account.");
     Console.WriteLine();
-    Console.WriteLine("Create a username and password if you haven't already.");
-    Console.WriteLine();
     Console.WriteLine("IMPORTANT: These are NOT your TP-Link account credentials.");
     Console.WriteLine();
-
-
-
-
-
 
     Console.Write("Camera username: ");
     string username = Console.ReadLine() ?? "";
@@ -223,17 +283,16 @@ static async Task StartCameraSetup()
     string password = ReadPassword();
 
     Console.WriteLine();
-    Console.WriteLine();
-    Console.WriteLine("Connecting to camera...");
 
-    ConnectToCamera(selectedCamera, username, password);
+    SaveCameraConfiguration(camera, username, password);
+
+    await ConnectToCamera(camera, username, password);
 }
 
+#endregion
 
 
-
-
-
+#region Camera Discovery
 
 static async Task<List<CameraDevice>> ScanForCameras()
 {
@@ -245,27 +304,26 @@ static async Task<List<CameraDevice>> ScanForCameras()
     try
     {
         var discovery = new Discovery();
-        int cameraCount = 0;
 
-        await foreach (var device in discovery.DiscoverAsync(timeout: 3))
+        await foreach (var device in discovery.DiscoverAsync(timeout: 1))
         {
             string address = device.Address.ToString();
 
-            if (!cameras.Exists(camera => camera.Address == address))
-            {
-                CameraDevice camera = new CameraDevice(
-                    device.Mfr?.ToString() ?? "Unknown",
-                    device.Model?.ToString() ?? "Unknown",
-                    address
-                );
+            if (cameras.Exists(camera => camera.Address == address))
+                continue;
 
-                cameras.Add(camera);
-                cameraCount++;
-                Console.WriteLine($"[{cameraCount}] {device.Model}");
-                Console.WriteLine($"    Manufacturer: {device.Mfr}");
-                Console.WriteLine($"    IP Address: {device.Address}");
-                Console.WriteLine();
-            }
+            CameraDevice camera = new CameraDevice(
+                device.Mfr?.ToString() ?? "Unknown",
+                device.Model?.ToString() ?? "Unknown",
+                address
+            );
+
+            cameras.Add(camera);
+
+            Console.WriteLine($"[{cameras.Count}] {camera.Model}");
+            Console.WriteLine($"    Manufacturer: {camera.Manufacturer}");
+            Console.WriteLine($"    IP Address: {camera.Address}");
+            Console.WriteLine();
         }
     }
     catch (Exception ex)
@@ -279,44 +337,181 @@ static async Task<List<CameraDevice>> ScanForCameras()
     return cameras;
 }
 
+#endregion
 
+#region Camera Connection & Reconnection
 
-
-
-
-
-static void ConnectToCamera(
+static async Task ConnectToCamera(
     CameraDevice camera,
     string username,
     string password)
 {
-    string rtspUrl = $"rtsp://{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(password)}@{camera.Address}:554/stream1";
+    const int maxAttempts = 5;
+    const int reconnectDelay = 3000;
+
+    string rtspUrl =
+        $"rtsp://{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(password)}@{camera.Address}:554/stream1";
+
+    bool connected = false;
+    int attempt = 0;
+
+    while (true)
+    {
+        attempt++;
+
+        try
+        {
+            Console.WriteLine($"Connecting to camera... (attempt {attempt})");
+
+            using var capture = new VideoCapture(
+                rtspUrl,
+                VideoCaptureAPIs.FFMPEG,
+                [53, 10000, 54, 5000]
+            );
+
+            if (!capture.IsOpened())
+            {
+                if (!connected && attempt >= maxAttempts)
+                {
+                    Console.WriteLine("Could not connect to camera. Check the credentials and network connection.");
+                    return;
+                }
+            }
+            else
+            {
+                connected = true;
+                Console.WriteLine("Camera connected successfully.");
+                Console.WriteLine("Press ESC or close the preview window to disconnect.");
+
+                bool reconnect = TapoBridge.CameraPreview.Show(capture);
+
+                if (!reconnect)
+                {
+                    Console.WriteLine("Camera disconnected.");
+                    return;
+                }
+
+                Console.WriteLine("Lost connection to camera.");
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!connected && attempt >= maxAttempts)
+            {
+                Console.WriteLine("Connection failed. Check the credentials and network connection.");
+                Console.WriteLine(ex.Message.Replace(rtspUrl, "[redacted]"));
+                return;
+            }
+        }
+
+        Console.WriteLine($"Reconnecting in {reconnectDelay / 1000} seconds...");
+        await Task.Delay(reconnectDelay);
+    }
+}
+
+#endregion
+
+#region Configuration Storage
+
+static string GetConfigurationPath()
+{
+    string folder = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TapoBridge"
+    );
+
+    Directory.CreateDirectory(folder);
+
+    return Path.Combine(folder, "cameras.json");
+}
+
+static List<CameraConfiguration> LoadCameraConfigurations()
+{
+    string path = GetConfigurationPath();
+
+    if (!File.Exists(path))
+        return new List<CameraConfiguration>();
 
     try
     {
-        // OpenCV FFmpeg capture properties 53 and 54 are open/read timeouts in milliseconds.
-        const int openTimeoutMsec = 53;
-        const int readTimeoutMsec = 54;
-        using var capture = new VideoCapture(rtspUrl, VideoCaptureAPIs.FFMPEG,
-            [openTimeoutMsec, 10000, readTimeoutMsec, 5000]);
+        string json = File.ReadAllText(path);
 
-        if (!capture.IsOpened())
+        return JsonSerializer.Deserialize<List<CameraConfiguration>>(json)
+            ?? new List<CameraConfiguration>();
+    }
+    catch
+    {
+        Console.WriteLine("Could not load camera configurations.");
+        return new List<CameraConfiguration>();
+    }
+}
+
+static void SaveCameraConfiguration(
+    CameraDevice camera,
+    string username,
+    string password)
+{
+    try
+    {
+        List<CameraConfiguration> cameras = LoadCameraConfigurations();
+
+        string encryptedPassword = Convert.ToBase64String(
+            ProtectedData.Protect(
+                Encoding.UTF8.GetBytes(password),
+                null,
+                DataProtectionScope.CurrentUser
+            )
+        );
+
+        CameraConfiguration configuration = new CameraConfiguration
         {
-            Console.WriteLine("Could not connect to camera.");
-            return;
-        }
+            Manufacturer = camera.Manufacturer,
+            Model = camera.Model,
+            Address = camera.Address,
+            Username = username,
+            EncryptedPassword = encryptedPassword
+        };
 
-        Console.WriteLine("Camera connected successfully.");
-        Console.WriteLine("Press ESC or close the preview window to disconnect.");
+        int existingCamera = cameras.FindIndex(
+            saved => saved.Address == camera.Address
+        );
 
-        if (TapoBridge.CameraPreview.Show(capture))
-            Console.WriteLine("Lost connection to camera.");
+        if (existingCamera >= 0)
+            cameras[existingCamera] = configuration;
+        else
+            cameras.Add(configuration);
+
+        string json = JsonSerializer.Serialize(
+            cameras,
+            new JsonSerializerOptions { WriteIndented = true }
+        );
+
+        File.WriteAllText(GetConfigurationPath(), json);
+
+        Console.WriteLine("Camera configuration saved.");
     }
     catch (Exception ex)
     {
-        Console.WriteLine("Connection failed.");
-        Console.WriteLine(ex.Message.Replace(rtspUrl, "[redacted]"));
+        Console.WriteLine("Could not save camera configuration.");
+        Console.WriteLine(ex.Message);
     }
+}
+
+#endregion
+
+#region Password Security
+
+static string DecryptPassword(string encryptedPassword)
+{
+    byte[] encryptedData = Convert.FromBase64String(encryptedPassword);
+
+    byte[] password = ProtectedData.Unprotect(
+        encryptedData,
+        null,
+        DataProtectionScope.CurrentUser
+    );
+
+    return Encoding.UTF8.GetString(password);
 }
 
 static string ReadPassword()
@@ -328,25 +523,31 @@ static string ReadPassword()
         ConsoleKeyInfo key = Console.ReadKey(true);
 
         if (key.Key == ConsoleKey.Enter)
-        {
             break;
-        }
 
         if (key.Key == ConsoleKey.Backspace)
         {
             if (password.Length > 0)
             {
                 password.Length--;
+                Console.Write("\b \b");
             }
         }
         else if (!char.IsControl(key.KeyChar))
         {
             password.Append(key.KeyChar);
+            Console.Write("*");
         }
     }
 
+    Console.WriteLine();
+
     return password.ToString();
 }
+
+#endregion
+
+#region Data Models
 
 sealed class CameraDevice
 {
@@ -361,3 +562,14 @@ sealed class CameraDevice
     public string Model { get; }
     public string Address { get; }
 }
+
+sealed class CameraConfiguration
+{
+    public string Manufacturer { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string Address { get; set; } = "";
+    public string Username { get; set; } = "";
+    public string EncryptedPassword { get; set; } = "";
+}
+
+#endregion
