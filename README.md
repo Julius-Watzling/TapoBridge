@@ -23,12 +23,12 @@ The goal is to allow users to use their cameras with applications such as Discor
 - [x] Camera selection
 - [x] Camera Account credential input
 - [x] RTSP stream connection and preview
+- [x] Save camera configurations
+- [x] Reconnect automatically after connection loss
 
 ### Planned
 
 - [ ] Automatic camera configuration
-- [ ] Save camera configurations
-- [ ] Reconnect automatically after connection loss
 - [ ] Windows virtual webcam integration
 - [ ] Compatibility with Discord, Teams and OBS
 - [ ] Graphical user interface
