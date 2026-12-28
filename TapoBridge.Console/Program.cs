@@ -8,6 +8,9 @@ using System.Text.Json;
 using OnvifDiscovery;
 using OpenCvSharp;
 using SharpOnvifClient.DeviceMgmt;
+using SharpOnvifClient.Media;
+using SharpOnvifClient.PTZ;
+using SharpOnvifCommon.Onvif;
 
 #endregion
 
@@ -30,11 +33,9 @@ Thread.Sleep(10);
 Console.WriteLine("            | |                              __/ |     ");
 Thread.Sleep(10);
 Console.WriteLine("            |_|                             |___/      ");
-Thread.Sleep(300);
+Thread.Sleep(50);
 
 Console.WriteLine($"TapoBridge v {typeof(CameraDevice).Assembly.GetName().Version?.ToString(3)}");
-
-Thread.Sleep(1500);
 
 
 await ShowMainMenu();
@@ -291,7 +292,6 @@ static async Task ConfigureCamera(CameraDevice camera)
 
 #endregion
 
-
 #region Camera Discovery
 
 static async Task<List<CameraDevice>> ScanForCameras()
@@ -347,7 +347,7 @@ static async Task ConnectToCamera(
     string password)
 {
     const int maxAttempts = 5;
-    const int reconnectDelay = 3000;
+    const int reconnectDelay = 1000;
 
     string rtspUrl =
         $"rtsp://{Uri.EscapeDataString(username)}:{Uri.EscapeDataString(password)}@{camera.Address}:554/stream1";
@@ -366,10 +366,14 @@ static async Task ConnectToCamera(
             using var capture = new VideoCapture(
                 rtspUrl,
                 VideoCaptureAPIs.FFMPEG,
-                [53, 10000, 54, 5000]
+                [53, 5000, 54, 2000]
             );
 
-            if (!capture.IsOpened())
+            bool isOpened = capture.IsOpened();
+            if (isOpened)
+                capture.Set(VideoCaptureProperties.BufferSize, 1);
+
+            if (!isOpened)
             {
                 if (!connected && attempt >= maxAttempts)
                 {
@@ -381,9 +385,43 @@ static async Task ConnectToCamera(
             {
                 connected = true;
                 Console.WriteLine("Camera connected successfully.");
-                Console.WriteLine("Press ESC or close the preview window to disconnect.");
 
-                bool reconnect = TapoBridge.CameraPreview.Show(capture);
+                CameraPtzController? ptzController = null;
+                string ptzStatus = "PTZ unavailable - see console";
+                try
+                {
+                    ptzController = await CreateCameraPtzController(camera, username, password);
+                    if (ptzController is not null)
+                        ptzStatus = "PTZ ready";
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Could not initialize camera pan/tilt controls.");
+                    Console.WriteLine(ex.Message);
+                    ptzStatus = "PTZ setup failed - see console";
+                }
+
+                bool reconnect;
+                Func<float, float, Task>? moveCamera = ptzController is null
+                    ? null
+                    : ptzController.MoveAsync;
+                Func<Task>? stopCamera = ptzController is null
+                    ? null
+                    : ptzController.StopAsync;
+
+                using (ptzController)
+                {
+                    Console.WriteLine("Press ESC or close the preview window to disconnect.");
+                    if (ptzController is not null)
+                        Console.WriteLine("Use the arrow keys to move the camera.");
+
+                    reconnect = TapoBridge.CameraPreview.Show(
+                        capture,
+                        moveCamera,
+                        stopCamera,
+                        ptzStatus
+                    );
+                }
 
                 if (!reconnect)
                 {
@@ -407,6 +445,61 @@ static async Task ConnectToCamera(
         Console.WriteLine($"Reconnecting in {reconnectDelay / 1000} seconds...");
         await Task.Delay(reconnectDelay);
     }
+}
+
+#endregion
+
+#region Camera PTZ Control
+
+static async Task<CameraPtzController?> CreateCameraPtzController(
+    CameraDevice camera,
+    string username,
+    string password)
+{
+    string[] deviceAddresses =
+    [
+        $"http://{camera.Address}:2020/onvif/device_service",
+        $"http://{camera.Address}/onvif/device_service"
+    ];
+    Exception? lastError = null;
+
+    foreach (string deviceAddress in deviceAddresses)
+    {
+        try
+        {
+            using var deviceClient = new DeviceClient(deviceAddress, username, password);
+            var services = await deviceClient.GetServicesAsync(false);
+
+            var ptzService = services.Service.FirstOrDefault(
+                service => service.Namespace.EndsWith("/ptz/wsdl", StringComparison.OrdinalIgnoreCase)
+            );
+            var mediaService = services.Service.FirstOrDefault(
+                service => service.Namespace.EndsWith("/media/wsdl", StringComparison.OrdinalIgnoreCase)
+            );
+
+            if (ptzService is null || mediaService is null)
+                continue;
+
+            using var mediaClient = new MediaClient(mediaService.XAddr, username, password);
+            var profiles = await mediaClient.GetProfilesAsync();
+            var profile = profiles.Profiles.FirstOrDefault(
+                cameraProfile => cameraProfile.PTZConfiguration is not null
+            ) ?? profiles.Profiles.FirstOrDefault();
+
+            if (profile is not null)
+                return new CameraPtzController(ptzService.XAddr, username, password, profile.token);
+        }
+        catch (Exception ex)
+        {
+            lastError = ex;
+        }
+    }
+
+    if (lastError is not null)
+        throw new InvalidOperationException("Could not find an ONVIF PTZ profile on ports 2020 or 80.", lastError);
+
+    Console.WriteLine("No ONVIF PTZ service or media profile was found on ports 2020 or 80.");
+    return null;
 }
 
 #endregion
@@ -570,6 +663,66 @@ sealed class CameraConfiguration
     public string Address { get; set; } = "";
     public string Username { get; set; } = "";
     public string EncryptedPassword { get; set; } = "";
+}
+
+#endregion
+
+#region Camera PTZ Controller
+
+sealed class CameraPtzController : IDisposable
+{
+    private readonly PTZClient client;
+    private readonly string profileToken;
+    private bool commandFailed;
+
+    public CameraPtzController(string address, string username, string password, string profileToken)
+    {
+        client = new PTZClient(address, username, password);
+        this.profileToken = profileToken;
+    }
+
+    public async Task MoveAsync(float pan, float tilt)
+    {
+        if (commandFailed)
+            return;
+
+        try
+        {
+            await client.ContinuousMoveAsync(
+                profileToken,
+                new PTZSpeed { PanTilt = new Vector2D { x = pan, y = tilt } },
+                "PT1S"
+            );
+        }
+        catch (Exception ex)
+        {
+            commandFailed = true;
+            Console.WriteLine("Camera pan/tilt command failed.");
+            Console.WriteLine(ex.Message);
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        if (commandFailed)
+            return;
+
+        try
+        {
+            await client.StopAsync(profileToken, true, true);
+        }
+        catch (Exception ex)
+        {
+            commandFailed = true;
+            Console.WriteLine("Could not stop camera movement.");
+            Console.WriteLine(ex.Message);
+        }
+    }
+
+    public void Dispose()
+    {
+        client.Dispose();
+    }
 }
 
 #endregion

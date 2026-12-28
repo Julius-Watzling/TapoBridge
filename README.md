@@ -23,6 +23,7 @@ The goal is to allow users to use their cameras with applications such as Discor
 - [x] Camera selection
 - [x] Camera Account credential input
 - [x] RTSP stream connection and preview
+- [x] Arrow-key pan/tilt control for ONVIF-compatible PTZ cameras
 - [x] Save camera configurations
 - [x] Reconnect automatically after connection loss
 
